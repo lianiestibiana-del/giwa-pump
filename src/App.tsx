@@ -385,7 +385,7 @@ export default function App() {
 
   /* ------------------------------------------------------- operator config */
 
-  const loadConfig = useCallback(async (rawId: string) => {
+  const loadConfig = useCallback(async (rawId: string, minBlock?: bigint) => {
     const trimmed = rawId.trim();
     if (!/^\d+$/.test(trimmed)) {
       setConfigError("Config ID must be a non-negative integer (the ID returned when the operator registered the Config).");
@@ -395,8 +395,23 @@ export default function App() {
     setBusy("config");
     setConfigError(null);
     try {
-      const blockNumber = await publicClient.getBlockNumber();
-      const snapshot = await getAmmoraV4ConfigAtBlock(publicClient, configRegistry, BigInt(trimmed), blockNumber);
+      // The public RPC can lag a just-mined registration: reading the new
+      // Config at a stale block reverts (getCurve/configHash) even though
+      // registration succeeded. Retry with a fresh block, never below the
+      // receipt block when known.
+      let snapshot: Awaited<ReturnType<typeof getAmmoraV4ConfigAtBlock>> | null = null;
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 6 && snapshot === null; attempt++) {
+        try {
+          const head = await publicClient.getBlockNumber();
+          const blockNumber = minBlock !== undefined && head < minBlock ? minBlock : head;
+          snapshot = await getAmmoraV4ConfigAtBlock(publicClient, configRegistry, BigInt(trimmed), blockNumber);
+        } catch (error) {
+          lastError = error;
+          if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
+      if (snapshot === null) throw lastError ?? new Error("Config read failed.");
       setConfigSnapshot(snapshot);
       // Fee choice resets per Config: preferred fee auto-resolves only when
       // the Config actually encodes it; otherwise explicit choice is required.
@@ -557,7 +572,7 @@ export default function App() {
       ]);
       setRegistrationPreview(null);
       setRegistrationUnderstood(false);
-      await loadConfig(idText);
+      await loadConfig(idText, parsed.receiptBlockNumber);
     } catch (error) {
       // Hash exists but outcome is unknown: never auto-resend.
       setRegistrationResult([

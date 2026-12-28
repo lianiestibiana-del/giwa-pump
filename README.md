@@ -9,6 +9,12 @@ A token launchpad for **GIWA Sepolia testnet (chain ID 91342)** built with the
 > `.env` file; signing happens only in your own wallet, and every transaction
 > stays in preview until you explicitly confirm it.
 
+**Live (testnet):** https://lianiestibiana-del.github.io/giwa-pump/
+**Registered Config:** ID **282** on GIWA Sepolia — 1.5% trade fee, creator/operator
+split 50/50 of the non-protocol fee, operator `0x6E53105c2Ca9eD56d26304c86Be84B686b91a192`,
+config hash `0xcfbbc49a2801d6cb97126c93ec8ae40012db3c85a12ccd79ab30806445c7ebf9`,
+registration tx `0x2e4ba83e5adf3d53310567d1a1353d6466a17e0e164c7905478ed52d3232d5f7`.
+
 ## Local setup
 
 Requirements: **Node 24** and npm.
