@@ -21,6 +21,7 @@ import {
 import {
   createWalletClient,
   custom,
+  encodeFunctionData,
   erc20Abi,
   formatUnits,
   isAddress,
@@ -253,6 +254,11 @@ export default function App() {
   const [tradeBundle, setTradeBundle] = useState<TradeBundle | null>(null);
   const [tradeError, setTradeError] = useState<string | null>(null);
   const [tradeResult, setTradeResult] = useState<Array<[string, string]> | null>(null);
+  const [wrapInput, setWrapInput] = useState("0.02");
+  const [wrapPreview, setWrapPreview] = useState<Preview | null>(null);
+  const [wrapError, setWrapError] = useState<string | null>(null);
+  const [wrapResult, setWrapResult] = useState<Array<[string, string]> | null>(null);
+  const [wethBalance, setWethBalance] = useState<bigint | null>(null);
 
   /* graduation */
   const [migratePreview, setMigratePreview] = useState<Preview | null>(null);
@@ -616,7 +622,7 @@ export default function App() {
 
   /* ---------------------------------------------------------- curve market */
 
-  const loadCurve = useCallback(async (curveAddress: string, tokenAddress?: string) => {
+  const loadCurve = useCallback(async (curveAddress: string, tokenAddress?: string, minBlock?: bigint) => {
     const curve = curveAddress.trim();
     if (!isAddress(curve)) {
       setCurveError("Curve address must be a valid 0x address.");
@@ -631,11 +637,30 @@ export default function App() {
         launchFactory,
         feePolicy,
       });
-      const blockNumber = await publicClient.getBlockNumber();
-      const [state, progress] = await Promise.all([
-        client.getStateAtBlock(blockNumber),
-        client.getMigrationProgressAtBlock(blockNumber),
-      ]);
+      // Same RPC-lag guard as loadConfig: right after token creation the
+      // public RPC head can lag the creation block, so configId() on the
+      // fresh curve returns no data. Retry at a fresh block, never below
+      // the creation receipt block when known.
+      let state: Awaited<ReturnType<typeof client.getStateAtBlock>> | null = null;
+      let progress: Awaited<ReturnType<typeof client.getMigrationProgressAtBlock>> | null = null;
+      let blockNumber = 0n;
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 6 && state === null; attempt++) {
+        try {
+          const head = await publicClient.getBlockNumber();
+          blockNumber = minBlock !== undefined && head < minBlock ? minBlock : head;
+          [state, progress] = await Promise.all([
+            client.getStateAtBlock(blockNumber),
+            client.getMigrationProgressAtBlock(blockNumber),
+          ]);
+        } catch (error) {
+          lastError = error;
+          state = null;
+          progress = null;
+          if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
+      if (state === null || progress === null) throw lastError ?? new Error("Curve read failed.");
       let config: AmmoraV4ConfigSnapshot | null = null;
       try {
         config = await getAmmoraV4ConfigAtBlock(publicClient, configRegistry, state.configId, blockNumber);
@@ -739,9 +764,84 @@ export default function App() {
       setCreatePreview(null);
       setTokenInput(parsed.token);
       setCurveInput(parsed.curve);
-      await loadCurve(parsed.curve, parsed.token);
+      await loadCurve(parsed.curve, parsed.token, receipt.blockNumber);
     } catch (error) {
       setCreateResult([["Error", errorMessage(error)]]);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /* ------------------------------------------------------------- wrap ETH */
+
+  const refreshWethBalance = useCallback(async () => {
+    if (!account) {
+      setWethBalance(null);
+      return;
+    }
+    try {
+      const balance = await publicClient.readContract({
+        address: wrappedNative,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [account],
+      });
+      setWethBalance(balance);
+    } catch {
+      setWethBalance(null);
+    }
+  }, [account]);
+
+  useEffect(() => {
+    void refreshWethBalance();
+  }, [refreshWethBalance, curveBundle]);
+
+  function previewWrap() {
+    setWrapError(null);
+    setWrapResult(null);
+    let amount: bigint;
+    try {
+      amount = parseUnits(wrapInput.trim(), 18);
+    } catch {
+      setWrapError("Wrap amount must be a decimal ETH amount, e.g. 0.02.");
+      return;
+    }
+    if (amount <= 0n) {
+      setWrapError("Wrap amount must be greater than zero.");
+      return;
+    }
+    setWrapPreview({
+      title: "Wrap test ETH into WETH (buys are quoted in WETH)",
+      tx: {
+        to: wrappedNative,
+        data: encodeFunctionData({
+          abi: [{ type: "function", name: "deposit", stateMutability: "payable", inputs: [], outputs: [] }] as const,
+          functionName: "deposit",
+        }),
+        value: amount,
+      },
+      rows: [
+        ["You wrap", `${fmt(amount, 18)} test ETH`],
+        ["You receive", `${fmt(amount, 18)} WETH (1:1, unwrap anytime via WETH withdraw)`],
+        ["WETH contract", wrappedNative],
+      ],
+    });
+  }
+
+  async function confirmWrap() {
+    if (!wrapPreview) return;
+    setBusy("wrap");
+    setWrapError(null);
+    try {
+      const { hash } = await sendPreviewed(wrapPreview.tx);
+      setWrapResult([
+        ["Wrap transaction", hash],
+        ["Explorer", explorerTxUrl(hash)],
+      ]);
+      setWrapPreview(null);
+      await refreshWethBalance();
+    } catch (error) {
+      setWrapError(`Wrap failed: ${errorMessage(error)}`);
     } finally {
       setBusy(null);
     }
@@ -1286,6 +1386,27 @@ export default function App() {
           title="4 · Trade the bonding curve"
           subtitle="Quote first, review expected output, minimum output, fees and the exact transaction plan — approval and swap are separate explicit confirmations."
         >
+          <Notice kind="info">
+            Buys are paid in WETH. Your WETH balance: {wethBalance !== null ? `${fmt(wethBalance, 18)} WETH` : account ? "reading…" : "connect wallet to see"}. Wrap test ETH first if it is zero.
+          </Notice>
+          <label className="field"><span>Wrap test ETH → WETH (amount)</span>
+            <input value={wrapInput} onChange={(e) => setWrapInput(e.target.value)} inputMode="decimal" />
+          </label>
+          <div className="actions">
+            <button className="btn" disabled={busy !== null} onClick={previewWrap}>Preview wrap</button>
+          </div>
+          {wrapError ? <Notice kind="error">{wrapError}</Notice> : null}
+          {wrapPreview ? (
+            <TxPreviewBox
+              preview={wrapPreview}
+              confirmLabel="Confirm & sign wrap"
+              onConfirm={() => void confirmWrap()}
+              onCancel={() => setWrapPreview(null)}
+              busy={busy === "wrap"}
+              disabledReason={walletReadyReason}
+            />
+          ) : null}
+          {wrapResult ? <Rows rows={wrapResult} /> : null}
           <div className="inline" role="group" aria-label="Trade side">
             <button className={`btn${side === "buy" ? " btn-primary" : ""}`} onClick={() => setSide("buy")}>
               Buy{curveBundle ? ` (${curveBundle.quoteSymbol} → ${curveBundle.baseSymbol})` : ""}
