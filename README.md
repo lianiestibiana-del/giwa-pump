@@ -14,6 +14,14 @@ A token launchpad for **GIWA Sepolia testnet (chain ID 91342)** built with the
 split 50/50 of the non-protocol fee, operator `0x6E53105c2Ca9eD56d26304c86Be84B686b91a192`,
 config hash `0xcfbbc49a2801d6cb97126c93ec8ae40012db3c85a12ccd79ab30806445c7ebf9`,
 registration tx `0x2e4ba83e5adf3d53310567d1a1353d6466a17e0e164c7905478ed52d3232d5f7`.
+**Demo token:** Antboy Coin (ANT) `0x27aF3Aae04c27f4c6b08e854ADb1FDe43c9AC21A` launched,
+bought, sold, graduated and migrated to canonical pool
+`0xC3C8f162c8B967037d1c7051e39F669771110AdD` on GIWA Sepolia
+(create `0x97d799995f469ec959d6e968b7811af04d1e085848ba15988bfe7c34441f3b93`,
+buy `0x23f99ef3c0751af04b77e0d22a70b492a66b797426e03af392cc33e604ce1531`,
+sell `0x5b8aca3505caf967c53c335b1ce412c239969f52ecd53bb2a3b28ca47184d03d`,
+graduation buy `0xa0c195c8c0b6605c0c22b9f574db9ddb7918569d1c0ac0b257bcfd1ee555f7c4`,
+migrate `0x1363bd42b13dc27f3b2d7619da64af98e0a34b074cd689a32bbabfb5c16f8c7d`).
 
 ## Local setup
 
